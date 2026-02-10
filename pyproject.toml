@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "git-review-web"
+version = "0.1.0"
+description = "Local browser-based Git diff reviewer with per-hunk threads"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.27",
+  "pydantic>=2.0",
+]
+
+[project.scripts]
+git-review-web = "git_review_web.__main__:main"
+
+[tool.setuptools]
+packages = ["git_review_web"]
+
+[tool.setuptools.package-data]
+git_review_web = ["static/*"]
