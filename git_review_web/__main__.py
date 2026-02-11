@@ -26,21 +26,34 @@ def main() -> None:
     except ModuleNotFoundError as e:
         raise SystemExit("fastapi is not installed. Install dependencies: pip install -e .") from e
 
-    repo_root = detect_repo_root()
-    port = _pick_port(args.port)
-    app = create_app(repo_root=repo_root)
-    token = app.state.app_state.token
-    url = f"http://127.0.0.1:{port}/?token={token}"
-
-    if not args.no_browser:
-        webbrowser.open(url)
-
-    print(f"git-review-web running at {url}")
     try:
         import uvicorn
     except ModuleNotFoundError as e:
         raise SystemExit("uvicorn is not installed. Install dependencies: pip install -e .") from e
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+
+    repo_root = detect_repo_root()
+    port = _pick_port(args.port)
+    host = "127.0.0.1"
+    app = create_app(repo_root=repo_root)
+    token = app.state.app_state.token
+    url = f"http://{host}:{port}/?token={token}"
+
+    class BrowserServer(uvicorn.Server):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._browser_opened = False
+
+        async def startup(self, sockets=None) -> None:  # type: ignore[override]
+            await super().startup(sockets=sockets)
+            if not args.no_browser and self.started and not self._browser_opened:
+                webbrowser.open(url)
+                self._browser_opened = True
+
+    config = uvicorn.Config(app=app, host=host, port=port, log_level="info")
+    server = BrowserServer(config)
+
+    print(f"git-review-web running at {url}")
+    server.run()
 
 
 if __name__ == "__main__":

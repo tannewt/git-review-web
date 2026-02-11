@@ -3,7 +3,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from .models import Scope
+from .models import IgnoreTarget, Scope
 
 
 class GitError(RuntimeError):
@@ -92,3 +92,71 @@ def discard_hunk(repo_root: Path, scope: Scope, patch_text: str) -> None:
     else:
         # Revert from worktree.
         run_git_input(repo_root, ["apply", "-R", "--unidiff-zero", "-"], patch_text)
+
+
+def list_untracked_files(repo_root: Path) -> list[str]:
+    out = run_git(repo_root, "ls-files", "--others", "--exclude-standard")
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def add_untracked_file(repo_root: Path, file_path: str) -> None:
+    run_git(repo_root, "add", "--", file_path)
+
+
+def remove_untracked_file(repo_root: Path, file_path: str) -> None:
+    run_git(repo_root, "clean", "-f", "--", file_path)
+
+
+def _append_unique_line(path: Path, line: str) -> None:
+    existing = []
+    if path.exists():
+        existing = path.read_text(encoding="utf-8").splitlines()
+    if line in existing:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        if existing and existing[-1] != "":
+            f.write("\n")
+        f.write(line)
+        f.write("\n")
+
+
+def ignore_untracked_file(repo_root: Path, file_path: str, target: IgnoreTarget = "repo") -> None:
+    if target == "local":
+        path = repo_root / ".git" / "info" / "exclude"
+    else:
+        path = repo_root / ".gitignore"
+    _append_unique_line(path, file_path)
+
+
+def _resolve_repo_file(repo_root: Path, file_path: str) -> Path:
+    p = (repo_root / file_path).resolve()
+    root = repo_root.resolve()
+    if p != root and root not in p.parents:
+        raise GitError(f"Path escapes repository root: {file_path}")
+    return p
+
+
+def get_untracked_file_content(repo_root: Path, file_path: str, max_bytes: int = 100_000) -> dict:
+    path = _resolve_repo_file(repo_root, file_path)
+    if not path.exists() or not path.is_file():
+        raise GitError(f"Untracked file not found: {file_path}")
+    data = path.read_bytes()
+    truncated = len(data) > max_bytes
+    shown = data[:max_bytes]
+    is_binary = b"\x00" in shown
+    if not is_binary:
+        try:
+            text = shown.decode("utf-8")
+        except UnicodeDecodeError:
+            is_binary = True
+            text = ""
+    else:
+        text = ""
+    return {
+        "file_path": file_path,
+        "is_binary": is_binary,
+        "truncated": truncated,
+        "size": len(data),
+        "content": text,
+    }

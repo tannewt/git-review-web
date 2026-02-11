@@ -2,7 +2,7 @@
 
 Local browser-based Git diff reviewer with deterministic per-hunk threaded comments.
 
-The UI shows all changed files for the selected scope and supports per-hunk stage/discard actions.
+The UI shows all changed files for the selected scope, supports per-hunk stage/discard actions, and can view/add/remove/ignore untracked files (repo `.gitignore` or local `.git/info/exclude`).
 
 ## Install
 

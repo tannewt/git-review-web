@@ -6,7 +6,16 @@ select, button, textarea, input { background: #111827; color: #e5e7eb; border: 1
 button[disabled] { opacity: .5; cursor: not-allowed; }
 #content { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
 .file-section { border: 1px solid #273142; border-radius: 10px; overflow: hidden; }
+.untracked-section { border: 1px solid #4b5563; border-radius: 10px; overflow: hidden; }
 .file-header { background: #111827; padding: 10px 12px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; border-bottom: 1px solid #2b3240; }
+.untracked-list { padding: 8px; background: #10151f; }
+.untracked-row { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 6px 4px; border-bottom: 1px solid #243042; }
+.untracked-row:last-child { border-bottom: 0; }
+.untracked-path { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
+.untracked-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.untracked-content { width: 100%; margin-top: 8px; }
+.untracked-content .untracked-meta { font-size: 11px; color: #9ca3af; margin-bottom: 6px; }
+.untracked-content pre { margin: 0; padding: 8px; border: 1px solid #334155; border-radius: 6px; background: #0b1020; color: #d1d5db; font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: pre-wrap; max-height: 300px; overflow: auto; }
 .hunk { border-top: 1px solid #2b3240; overflow: hidden; }
 .hunk-header { background: #1f2937; padding: 8px 10px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .line { font-family: ui-monospace, Menlo, monospace; font-size: 12px; padding: 2px 10px; white-space: pre-wrap; }

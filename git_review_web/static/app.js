@@ -31,15 +31,48 @@ async function loadMeta() {
 
 async function loadAllDiffs() {
   const scope = scopeEl.value;
-  const bundles = await api(`/api/diffs?scope=${encodeURIComponent(scope)}`);
-  renderAllDiffs(scope, bundles);
+  const [bundles, untracked] = await Promise.all([
+    api(`/api/diffs?scope=${encodeURIComponent(scope)}`),
+    api("/api/untracked"),
+  ]);
+  renderAllDiffs(scope, bundles, untracked);
 }
 
-function renderAllDiffs(scope, bundles) {
+function renderAllDiffs(scope, bundles, untracked) {
   contentEl.innerHTML = "";
+
+  if (untracked.length) {
+    const untrackedSection = document.createElement("section");
+    untrackedSection.className = "untracked-section";
+    const rows = untracked
+      .map(
+        (f) => `
+          <div class="untracked-row">
+            <div class="untracked-path">${esc(f)}</div>
+            <div class="untracked-actions">
+              <button class="untracked-view" data-file-path="${esc(f)}">View</button>
+              <button class="untracked-add" data-file-path="${esc(f)}">Add</button>
+              <button class="untracked-remove" data-file-path="${esc(f)}">Remove</button>
+              <button class="untracked-ignore-repo" data-file-path="${esc(f)}">Ignore (repo)</button>
+              <button class="untracked-ignore-local" data-file-path="${esc(f)}">Ignore (local)</button>
+            </div>
+            <div class="untracked-content" data-file-path="${esc(f)}"></div>
+          </div>
+        `
+      )
+      .join("");
+    untrackedSection.innerHTML = `
+      <div class="file-header">Untracked files</div>
+      <div class="untracked-list">${rows}</div>
+    `;
+    contentEl.appendChild(untrackedSection);
+  }
+
   if (!bundles.length) {
-    contentEl.innerHTML = `<div class="error">No changed files in ${esc(scope)} scope.</div>`;
-    return;
+    const msg = document.createElement("div");
+    msg.className = "error";
+    msg.textContent = `No changed files in ${scope} scope.`;
+    contentEl.appendChild(msg);
   }
 
   for (const bundle of bundles) {
@@ -132,6 +165,103 @@ function renderAllDiffs(scope, bundles) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ scope: scopeEl.value, file_path: filePath }),
+        });
+      } finally {
+        await loadAllDiffs();
+      }
+    });
+  }
+
+  for (const btn of contentEl.querySelectorAll(".untracked-view")) {
+    btn.addEventListener("click", async () => {
+      const filePath = btn.getAttribute("data-file-path");
+      if (!filePath) return;
+      const panel = contentEl.querySelector(`.untracked-content[data-file-path="${CSS.escape(filePath)}"]`);
+      if (!panel) return;
+      if (panel.getAttribute("data-open") === "1") {
+        panel.innerHTML = "";
+        panel.setAttribute("data-open", "0");
+        btn.textContent = "View";
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const data = await api(`/api/untracked/content?file_path=${encodeURIComponent(filePath)}`);
+        if (data.is_binary) {
+          panel.innerHTML = `<div class="untracked-meta">binary file • ${data.size} bytes${data.truncated ? " • truncated" : ""}</div>`;
+        } else {
+          panel.innerHTML = `<div class="untracked-meta">${data.size} bytes${data.truncated ? " • truncated" : ""}</div><pre>${esc(data.content)}</pre>`;
+        }
+        panel.setAttribute("data-open", "1");
+        btn.textContent = "Hide";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  for (const btn of contentEl.querySelectorAll(".untracked-add")) {
+    btn.addEventListener("click", async () => {
+      const filePath = btn.getAttribute("data-file-path");
+      if (!filePath) return;
+      btn.disabled = true;
+      try {
+        await api("/api/untracked/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file_path: filePath }),
+        });
+      } finally {
+        await loadAllDiffs();
+      }
+    });
+  }
+
+  for (const btn of contentEl.querySelectorAll(".untracked-remove")) {
+    btn.addEventListener("click", async () => {
+      const filePath = btn.getAttribute("data-file-path");
+      if (!filePath) return;
+      if (!window.confirm(`Remove untracked file from disk?\n\n${filePath}`)) return;
+      btn.disabled = true;
+      try {
+        await api("/api/untracked/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file_path: filePath }),
+        });
+      } finally {
+        await loadAllDiffs();
+      }
+    });
+  }
+
+  for (const btn of contentEl.querySelectorAll(".untracked-ignore-repo")) {
+    btn.addEventListener("click", async () => {
+      const filePath = btn.getAttribute("data-file-path");
+      if (!filePath) return;
+      btn.disabled = true;
+      try {
+        await api("/api/untracked/ignore", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file_path: filePath, target: "repo" }),
+        });
+      } finally {
+        await loadAllDiffs();
+      }
+    });
+  }
+
+  for (const btn of contentEl.querySelectorAll(".untracked-ignore-local")) {
+    btn.addEventListener("click", async () => {
+      const filePath = btn.getAttribute("data-file-path");
+      if (!filePath) return;
+      btn.disabled = true;
+      try {
+        await api("/api/untracked/ignore", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file_path: filePath, target: "local" }),
         });
       } finally {
         await loadAllDiffs();

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 Scope = Literal["staged", "unstaged"]
 LineType = Literal["context", "add", "remove"]
 AnchorType = Literal["symbol", "section", "context", "position"]
+IgnoreTarget = Literal["repo", "local"]
 
 
 def utc_now_iso() -> str:
@@ -126,3 +127,12 @@ class PatchCommentRequest(BaseModel):
 class HunkActionRequest(BaseModel):
     scope: Scope
     file_path: str
+
+
+class UntrackedFileRequest(BaseModel):
+    file_path: str
+
+
+class IgnoreUntrackedFileRequest(BaseModel):
+    file_path: str
+    target: IgnoreTarget = "repo"

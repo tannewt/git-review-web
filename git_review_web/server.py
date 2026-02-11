@@ -10,16 +10,30 @@ from fastapi.staticfiles import StaticFiles
 from .diff_parse import parse_unified_diff, render_hunk_patch
 from .git_ops import (
     GitError,
+    add_untracked_file,
     detect_repo_root,
     discard_hunk,
     get_base_ref,
     get_current_branch,
     get_diff_for_file,
+    ignore_untracked_file,
     list_changed_files,
+    list_untracked_files,
+    remove_untracked_file,
     stage_hunk,
+    get_untracked_file_content,
 )
 from .identity import assign_thread_ids
-from .models import AddCommentRequest, HunkActionRequest, MetaResponse, PatchCommentRequest, PatchThreadRequest, Scope
+from .models import (
+    AddCommentRequest,
+    HunkActionRequest,
+    IgnoreUntrackedFileRequest,
+    MetaResponse,
+    PatchCommentRequest,
+    PatchThreadRequest,
+    Scope,
+    UntrackedFileRequest,
+)
 from .store import ThreadStore
 
 
@@ -57,6 +71,24 @@ def create_app(repo_root: Path | None = None, token: str | None = None) -> FastA
     @app.get("/api/files")
     def api_files(scope: Scope = Query(default="unstaged")) -> list[str]:
         return list_changed_files(state.repo_root, scope)
+
+    @app.get("/api/untracked")
+    def api_untracked() -> list[str]:
+        return list_untracked_files(state.repo_root)
+
+    @app.get("/api/untracked/content")
+    @app.get("/api/untracked/content/{file_path:path}")
+    def api_untracked_content(file_path: str | None = None, file: str | None = Query(default=None)):
+        target = file_path or file
+        if not target:
+            raise HTTPException(status_code=400, detail="Missing file path")
+        try:
+            return get_untracked_file_content(state.repo_root, target)
+        except GitError as e:
+            detail = str(e)
+            if "not found" in detail.lower():
+                raise HTTPException(status_code=404, detail=detail) from e
+            raise HTTPException(status_code=400, detail=detail) from e
 
     def _compute_diff_with_threads(scope: Scope, file_path: str):
         diff_text = get_diff_for_file(state.repo_root, file_path, scope)
@@ -173,6 +205,30 @@ def create_app(repo_root: Path | None = None, token: str | None = None) -> FastA
         try:
             discard_hunk(state.repo_root, req.scope, patch_text)
         except GitError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/untracked/add")
+    def api_add_untracked(req: UntrackedFileRequest, _: None = Depends(require_token)):
+        try:
+            add_untracked_file(state.repo_root, req.file_path)
+        except GitError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/untracked/remove")
+    def api_remove_untracked(req: UntrackedFileRequest, _: None = Depends(require_token)):
+        try:
+            remove_untracked_file(state.repo_root, req.file_path)
+        except GitError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/untracked/ignore")
+    def api_ignore_untracked(req: IgnoreUntrackedFileRequest, _: None = Depends(require_token)):
+        try:
+            ignore_untracked_file(state.repo_root, req.file_path, req.target)
+        except OSError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         return {"ok": True}
 
