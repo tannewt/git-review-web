@@ -62,9 +62,30 @@ def get_base_ref(repo_root: Path) -> str:
     return "HEAD"
 
 
+def _ref_exists(repo_root: Path, ref: str) -> bool:
+    proc = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", ref],
+        cwd=repo_root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def get_main_ref(repo_root: Path) -> str:
+    for ref in ("main", "origin/main", "master", "origin/master"):
+        if _ref_exists(repo_root, ref):
+            return ref
+    raise GitError("Could not find main branch ref (tried: main, origin/main, master, origin/master)")
+
+
 def list_changed_files(repo_root: Path, scope: Scope) -> list[str]:
     if scope == "staged":
         out = run_git(repo_root, "diff", "--cached", "--name-only")
+    elif scope == "branch":
+        main_ref = get_main_ref(repo_root)
+        out = run_git(repo_root, "diff", "--name-only", f"{main_ref}...HEAD")
     else:
         out = run_git(repo_root, "diff", "--name-only")
     return [line.strip() for line in out.splitlines() if line.strip()]
@@ -74,6 +95,9 @@ def get_diff_for_file(repo_root: Path, file_path: str, scope: Scope, context_lin
     base = ["diff", "--no-color", f"-U{context_lines}"]
     if scope == "staged":
         args = [*base, "--cached", "--", file_path]
+    elif scope == "branch":
+        main_ref = get_main_ref(repo_root)
+        args = [*base, f"{main_ref}...HEAD", "--", file_path]
     else:
         args = [*base, "--", file_path]
     return run_git(repo_root, *args)
@@ -82,16 +106,29 @@ def get_diff_for_file(repo_root: Path, file_path: str, scope: Scope, context_lin
 def stage_hunk(repo_root: Path, scope: Scope, patch_text: str) -> None:
     if scope == "staged":
         raise GitError("Cannot stage a hunk that is already in staged scope")
+    if scope == "branch":
+        raise GitError("Cannot stage hunks in branch scope")
     run_git_input(repo_root, ["apply", "--cached", "--unidiff-zero", "-"], patch_text)
 
 
 def discard_hunk(repo_root: Path, scope: Scope, patch_text: str) -> None:
+    if scope == "branch":
+        raise GitError("Cannot discard hunks in branch scope")
     if scope == "staged":
         # Remove from index while leaving worktree change.
         run_git_input(repo_root, ["apply", "--cached", "-R", "--unidiff-zero", "-"], patch_text)
     else:
         # Revert from worktree.
         run_git_input(repo_root, ["apply", "-R", "--unidiff-zero", "-"], patch_text)
+
+
+def edit_hunk(repo_root: Path, scope: Scope, patch_text: str) -> None:
+    if scope == "branch":
+        raise GitError("Cannot edit hunks in branch scope")
+    if scope == "staged":
+        run_git_input(repo_root, ["apply", "--cached", "--unidiff-zero", "--recount", "-"], patch_text)
+    else:
+        run_git_input(repo_root, ["apply", "--unidiff-zero", "--recount", "-"], patch_text)
 
 
 def list_untracked_files(repo_root: Path) -> list[str]:
@@ -127,6 +164,40 @@ def ignore_untracked_file(repo_root: Path, file_path: str, target: IgnoreTarget 
     else:
         path = repo_root / ".gitignore"
     _append_unique_line(path, file_path)
+
+
+def read_review_intent(repo_root: Path, file_path: str = ".review/intent.md") -> str | None:
+    path = _resolve_repo_file(repo_root, file_path)
+    if not path.exists() or not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8").strip()
+    return text or None
+
+
+def read_git_pending_message(repo_root: Path) -> str | None:
+    candidates = [
+        repo_root / ".git" / "MERGE_MSG",
+        repo_root / ".git" / "SQUASH_MSG",
+        repo_root / ".git" / "rebase-merge" / "message",
+        repo_root / ".git" / "rebase-apply" / "message",
+        repo_root / ".git" / "COMMIT_EDITMSG",
+    ]
+    for p in candidates:
+        if p.exists() and p.is_file():
+            text = p.read_text(encoding="utf-8").strip()
+            if text:
+                return text
+    return None
+
+
+def commit_from_review_intent(repo_root: Path, file_path: str = ".review/intent.md") -> str:
+    path = _resolve_repo_file(repo_root, file_path)
+    if not path.exists() or not path.is_file():
+        raise GitError(f"Intent file not found: {file_path}")
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        raise GitError(f"Intent file is empty: {file_path}")
+    return run_git(repo_root, "commit", "-F", str(path))
 
 
 def _resolve_repo_file(repo_root: Path, file_path: str) -> Path:

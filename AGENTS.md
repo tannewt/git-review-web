@@ -44,7 +44,6 @@ Run locally via `python -m git_review_web`.
 - `GET /api/untracked`
 - `GET /api/untracked/content?file_path=...`
 - `GET /api/threads?scope=...&file=...`
-- `POST /api/thread/{thread_id}/comment`
 - `PATCH /api/thread/{thread_id}`
 - `PATCH /api/thread/{thread_id}/comment/{comment_id}`
 - `DELETE /api/thread/{thread_id}/comment/{comment_id}`
@@ -72,6 +71,12 @@ Run locally via `python -m git_review_web`.
 - For hunk actions, keep semantics explicit:
   - unstaged discard = revert worktree hunk
   - staged discard = unstage hunk
+
+## Change intent file
+
+- Overall change intent lives in `.review/intent.md`.
+- Treat `.review/intent.md` as the canonical user-authored summary of current work when preparing prompts for review helpers.
+- Commits may be created from this file via `git commit -F .review/intent.md` (or the API endpoint that wraps it).
 
 ## Safety notes
 

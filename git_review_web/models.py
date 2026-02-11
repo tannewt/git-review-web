@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-Scope = Literal["staged", "unstaged"]
+Scope = Literal["staged", "unstaged", "branch"]
 LineType = Literal["context", "add", "remove"]
 AnchorType = Literal["symbol", "section", "context", "position"]
 IgnoreTarget = Literal["repo", "local"]
@@ -82,6 +82,8 @@ class ThreadBinding(BaseModel):
     header: str | None = None
     coords: HunkCoords | None = None
     orphaned: bool = False
+    pi_session_file: str | None = None
+    pi_export_file: str | None = None
     updated_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -101,14 +103,7 @@ class MetaResponse(BaseModel):
     repo_root: str
     branch: str
     base_ref: str
-    scopes: list[Scope] = Field(default_factory=lambda: ["unstaged", "staged"])
-
-
-class AddCommentRequest(BaseModel):
-    scope: Scope
-    file_path: str
-    body: str
-    author: str = "local"
+    scopes: list[Scope] = Field(default_factory=lambda: ["unstaged", "staged", "branch"])
 
 
 class PatchThreadRequest(BaseModel):
@@ -129,6 +124,12 @@ class HunkActionRequest(BaseModel):
     file_path: str
 
 
+class EditHunkRequest(BaseModel):
+    scope: Scope
+    file_path: str
+    patch_text: str
+
+
 class UntrackedFileRequest(BaseModel):
     file_path: str
 
@@ -136,3 +137,15 @@ class UntrackedFileRequest(BaseModel):
 class IgnoreUntrackedFileRequest(BaseModel):
     file_path: str
     target: IgnoreTarget = "repo"
+
+
+class ThreadPiPromptRequest(BaseModel):
+    scope: Scope
+    file_path: str
+    prompt: str
+    author: str = "pi"
+    export_html: bool = True
+
+
+class CommitFromIntentRequest(BaseModel):
+    intent_path: str = ".review/intent.md"

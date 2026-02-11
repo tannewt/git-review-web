@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -12,29 +12,36 @@ from .diff_parse import parse_unified_diff, render_hunk_patch
 from .git_ops import (
     GitError,
     add_untracked_file,
+    commit_from_review_intent,
     detect_repo_root,
     discard_hunk,
+    edit_hunk,
     get_base_ref,
     get_current_branch,
     get_diff_for_file,
+    get_untracked_file_content,
     ignore_untracked_file,
     list_changed_files,
     list_untracked_files,
+    read_git_pending_message,
+    read_review_intent,
     remove_untracked_file,
     stage_hunk,
-    get_untracked_file_content,
 )
 from .identity import assign_thread_ids
 from .models import (
-    AddCommentRequest,
+    CommitFromIntentRequest,
+    EditHunkRequest,
     HunkActionRequest,
     IgnoreUntrackedFileRequest,
     MetaResponse,
     PatchCommentRequest,
     PatchThreadRequest,
     Scope,
+    ThreadPiPromptRequest,
     UntrackedFileRequest,
 )
+from .pi_ops import PiError, PiSessionStore, build_thread_prompt, run_pi_prompt
 from .store import ThreadStore
 
 
@@ -45,6 +52,7 @@ class AppState:
         self.base_ref = get_base_ref(repo_root)
         self.token = token
         self.store = ThreadStore(repo_root)
+        self.pi_sessions = PiSessionStore(repo_root)
         self.on_exit = on_exit
 
 
@@ -64,6 +72,10 @@ def create_app(
 
     def require_token(x_session_token: str | None = Header(default=None)) -> None:
         if x_session_token != state.token:
+            raise HTTPException(status_code=403, detail="Invalid session token")
+
+    def require_token_query(token: str | None = Query(default=None)) -> None:
+        if token != state.token:
             raise HTTPException(status_code=403, detail="Invalid session token")
 
     @app.get("/")
@@ -136,14 +148,89 @@ def create_app(
         threads = state.store.list_threads_for_file(scope, file)
         return [t.model_dump(mode="json") for t in threads]
 
-    @app.post("/api/thread/{thread_id}/comment")
-    def api_add_comment(thread_id: str, req: AddCommentRequest, _: None = Depends(require_token)):
+    @app.post("/api/thread/{thread_id}/pi-comment")
+    def api_thread_pi_comment(thread_id: str, req: ThreadPiPromptRequest, _: None = Depends(require_token)):
         fd = _compute_diff_with_threads(req.scope, req.file_path)
         hunk = next((h for h in fd.hunks if h.thread_id == thread_id), None)
         if hunk is None:
             raise HTTPException(status_code=404, detail="Thread/hunk not found in current diff")
-        thread = state.store.add_comment(req.scope, req.file_path, hunk, req.body, req.author)
-        return thread.model_dump(mode="json")
+
+        existing = state.store.load_thread(req.scope, req.file_path, thread_id)
+        if existing is not None and existing.status.resolved:
+            raise HTTPException(status_code=409, detail="Thread is resolved; pi session is closed")
+
+        comments = [c.body for c in (existing.comments if existing else [])]
+        prompt = build_thread_prompt(
+            repo_root=state.repo_root,
+            scope=req.scope,
+            file_path=req.file_path,
+            thread_id=thread_id,
+            hunk=hunk,
+            comments=comments,
+            user_prompt=req.prompt,
+            review_intent=read_review_intent(state.repo_root),
+            git_pending_message=read_git_pending_message(state.repo_root),
+        )
+
+        session_file = state.pi_sessions.session_file(req.scope, req.file_path, thread_id)
+        export_file = state.pi_sessions.export_file(req.scope, req.file_path, thread_id) if req.export_html else None
+        try:
+            result = run_pi_prompt(
+                repo_root=state.repo_root,
+                prompt=prompt,
+                session_file=session_file,
+                export_file=export_file,
+            )
+        except PiError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+
+        body = result.output.strip() or "(pi returned no text. Inspect session/export files.)"
+        thread = state.store.add_comment(req.scope, req.file_path, hunk, body, req.author)
+        thread.binding.pi_session_file = result.session_file
+        thread.binding.pi_export_file = result.export_file
+        state.store.save_thread(thread)
+        state.pi_sessions.append_log(
+            scope=req.scope,
+            file_path=req.file_path,
+            thread_id=thread_id,
+            session_file=session_file,
+            export_file=Path(result.export_file) if result.export_file else None,
+        )
+        print(f"pi session for {thread_id}: {result.session_file}")
+        if result.export_file:
+            print(f"pi html export for {thread_id}: {result.export_file}")
+        return {
+            "thread": thread.model_dump(mode="json"),
+            "pi": {
+                "session_file": result.session_file,
+                "export_file": result.export_file,
+            },
+        }
+
+    @app.get("/api/thread/{thread_id}/pi-artifact")
+    def api_thread_pi_artifact(
+        thread_id: str,
+        scope: Scope,
+        file_path: str,
+        kind: Literal["session", "html"] = Query(default="session"),
+        _: None = Depends(require_token_query),
+    ) -> FileResponse:
+        thread = state.store.load_thread(scope, file_path, thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="Thread not found")
+
+        target = thread.binding.pi_session_file if kind == "session" else thread.binding.pi_export_file
+        if not target:
+            raise HTTPException(status_code=404, detail=f"No pi {kind} artifact for thread")
+
+        path = Path(target).resolve()
+        allowed_root = (state.repo_root / ".review" / "pi_sessions").resolve()
+        if path != allowed_root and allowed_root not in path.parents:
+            raise HTTPException(status_code=400, detail="Artifact path is outside .review/pi_sessions")
+        if not path.exists() or not path.is_file():
+            raise HTTPException(status_code=404, detail=f"pi {kind} artifact file not found")
+        media = "text/html" if kind == "html" else "application/json"
+        return FileResponse(path, media_type=media, filename=path.name)
 
     @app.patch("/api/thread/{thread_id}")
     def api_patch_thread(thread_id: str, req: PatchThreadRequest, _: None = Depends(require_token)):
@@ -214,6 +301,17 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(e)) from e
         return {"ok": True}
 
+    @app.post("/api/hunk/{thread_id}/edit")
+    def api_edit_hunk(thread_id: str, req: EditHunkRequest, _: None = Depends(require_token)):
+        hunk = _find_hunk(req.scope, req.file_path, thread_id)
+        if hunk is None:
+            raise HTTPException(status_code=404, detail="Hunk not found in current diff")
+        try:
+            edit_hunk(state.repo_root, req.scope, req.patch_text)
+        except GitError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"ok": True}
+
     @app.post("/api/untracked/add")
     def api_add_untracked(req: UntrackedFileRequest, _: None = Depends(require_token)):
         try:
@@ -237,6 +335,14 @@ def create_app(
         except OSError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         return {"ok": True}
+
+    @app.post("/api/commit/from-intent")
+    def api_commit_from_intent(req: CommitFromIntentRequest, _: None = Depends(require_token)):
+        try:
+            out = commit_from_review_intent(state.repo_root, req.intent_path)
+        except GitError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"ok": True, "output": out.strip(), "intent_path": req.intent_path}
 
     @app.post("/api/exit")
     def api_exit(_: None = Depends(require_token)):

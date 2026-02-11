@@ -16,15 +16,18 @@
           <select id="scope">
             <option value="unstaged">unstaged</option>
             <option value="staged">staged</option>
+            <option value="branch">branch vs main</option>
           </select>
         </label>
         <button id="refresh">Refresh</button>
+        <button id="commit-intent">Commit from intent</button>
         <button id="exit" style="display: none;">Exit</button>
       </div>
     </header>
 
     <main id="content"></main>
 
+    <script src="/static/vendor/codemirror/codemirror6.bundle.js"></script>
     <script src="/static/app.js"></script>
   </body>
 </html>
