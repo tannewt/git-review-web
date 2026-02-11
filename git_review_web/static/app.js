@@ -5,6 +5,7 @@ const metaEl = document.getElementById("meta");
 const scopeEl = document.getElementById("scope");
 const contentEl = document.getElementById("content");
 const refreshEl = document.getElementById("refresh");
+const exitEl = document.getElementById("exit");
 
 async function api(path, options = {}) {
   const headers = options.headers || {};
@@ -36,6 +37,18 @@ async function loadAllDiffs() {
     api("/api/untracked"),
   ]);
   renderAllDiffs(scope, bundles, untracked);
+  await updateExitVisibility();
+}
+
+async function updateExitVisibility() {
+  if (!exitEl) return;
+  const [unstaged, staged, untracked] = await Promise.all([
+    api("/api/files?scope=unstaged"),
+    api("/api/files?scope=staged"),
+    api("/api/untracked"),
+  ]);
+  const done = unstaged.length === 0 && staged.length === 0 && untracked.length === 0;
+  exitEl.style.display = done ? "" : "none";
 }
 
 function renderAllDiffs(scope, bundles, untracked) {
@@ -272,6 +285,18 @@ function renderAllDiffs(scope, bundles, untracked) {
 
 scopeEl.addEventListener("change", loadAllDiffs);
 refreshEl.addEventListener("click", loadAllDiffs);
+if (exitEl) {
+  exitEl.addEventListener("click", async () => {
+    exitEl.disabled = true;
+    try {
+      await api("/api/exit", { method: "POST" });
+      contentEl.innerHTML = `<div>Server stopped. You can close this tab.</div>`;
+    } catch (e) {
+      contentEl.innerHTML = `<div class="error">${esc(String(e))}</div>`;
+      exitEl.disabled = false;
+    }
+  });
+}
 
 (async () => {
   try {

@@ -34,7 +34,15 @@ def main() -> None:
     repo_root = detect_repo_root()
     port = _pick_port(args.port)
     host = "127.0.0.1"
-    app = create_app(repo_root=repo_root)
+
+    server_ref: dict[str, uvicorn.Server] = {}
+
+    def request_exit() -> None:
+        server = server_ref.get("server")
+        if server is not None:
+            server.should_exit = True
+
+    app = create_app(repo_root=repo_root, on_exit=request_exit)
     token = app.state.app_state.token
     url = f"http://{host}:{port}/?token={token}"
 
@@ -51,6 +59,7 @@ def main() -> None:
 
     config = uvicorn.Config(app=app, host=host, port=port, log_level="info")
     server = BrowserServer(config)
+    server_ref["server"] = server
 
     print(f"git-review-web running at {url}")
     server.run()

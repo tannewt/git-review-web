@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 from pathlib import Path
+from typing import Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -38,17 +39,22 @@ from .store import ThreadStore
 
 
 class AppState:
-    def __init__(self, repo_root: Path, token: str):
+    def __init__(self, repo_root: Path, token: str, on_exit: Callable[[], None] | None = None):
         self.repo_root = repo_root
         self.branch = get_current_branch(repo_root)
         self.base_ref = get_base_ref(repo_root)
         self.token = token
         self.store = ThreadStore(repo_root)
+        self.on_exit = on_exit
 
 
-def create_app(repo_root: Path | None = None, token: str | None = None) -> FastAPI:
+def create_app(
+    repo_root: Path | None = None,
+    token: str | None = None,
+    on_exit: Callable[[], None] | None = None,
+) -> FastAPI:
     rr = repo_root or detect_repo_root()
-    state = AppState(repo_root=rr, token=token or secrets.token_urlsafe(24))
+    state = AppState(repo_root=rr, token=token or secrets.token_urlsafe(24), on_exit=on_exit)
 
     app = FastAPI(title="git-review-web")
     app.state.app_state = state
@@ -230,6 +236,13 @@ def create_app(repo_root: Path | None = None, token: str | None = None) -> FastA
             ignore_untracked_file(state.repo_root, req.file_path, req.target)
         except OSError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/exit")
+    def api_exit(_: None = Depends(require_token)):
+        if state.on_exit is None:
+            raise HTTPException(status_code=503, detail="Shutdown is not available")
+        state.on_exit()
         return {"ok": True}
 
     return app
