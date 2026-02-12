@@ -5,13 +5,16 @@ import re
 import uuid
 from pathlib import Path
 
+from .git_ops import get_branch_review_root
 from .models import Comment, Hunk, Scope, Thread, ThreadBinding, ThreadIdentity, ThreadStatus, utc_now_iso
 
 
 class ThreadStore:
-    def __init__(self, repo_root: Path):
+    def __init__(self, repo_root: Path, branch: str):
         self.repo_root = repo_root
-        self.root = repo_root / ".review" / "threads"
+        self.branch = branch
+        self.review_root = get_branch_review_root(repo_root, branch)
+        self.root = self.review_root / "threads"
         self.root.mkdir(parents=True, exist_ok=True)
 
     def ensure_root(self) -> None:

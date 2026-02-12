@@ -25,38 +25,40 @@ Options:
 
 The app binds to `127.0.0.1` and uses a random session token for mutating API calls.
 
-Thread data is stored in:
+Thread data is stored under the primary repo root (shared across worktrees), with a branch subfolder:
 
 ```text
-.review/threads/<scope>/<file_sanitized>/<thread_id>.json
+<primary-repo-root>/.review/branches/<branch_sanitized>/threads/<scope>/<file_sanitized>/<thread_id>.json
 ```
 
 Pi per-thread sessions are stored in:
 
 ```text
-.review/pi_sessions/<scope>/<file_sanitized>/<thread_id>.jsonl
+<primary-repo-root>/.review/branches/<branch_sanitized>/pi_sessions/<scope>/<file_sanitized>/<thread_id>.jsonl
 ```
 
 And an index log is appended to:
 
 ```text
-.review/pi_sessions/index.jsonl
+<primary-repo-root>/.review/branches/<branch_sanitized>/pi_sessions/index.jsonl
 ```
 
 If pi export succeeds, a readable HTML export is written to:
 
 ```text
-.review/pi_sessions/<scope>/<file_sanitized>/<thread_id>.html
+<primary-repo-root>/.review/branches/<branch_sanitized>/pi_sessions/<scope>/<file_sanitized>/<thread_id>.html
 ```
 
 Overall change intent should be written to:
 
 ```text
-.review/intent.md
+<primary-repo-root>/.review/branches/<branch_sanitized>/intent.md
 ```
+
+(`.review/intent.md` API inputs are resolved to that branch-specific location.)
 
 The UI now supports:
 
 - Sending hunk feedback from the comment box directly to **pi** (pi replies are added as `pi` comments in that thread)
 - Thread metadata includes links to pi artifacts (`session` JSONL and `html` export) served through authenticated app endpoints
-- **Commit from intent** (runs `git commit -F .review/intent.md`)
+- **Commit from intent** (runs `git commit -F` on the branch-specific `.review/intent.md` location)

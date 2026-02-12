@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -54,6 +55,22 @@ def detect_repo_root(start: Path | None = None) -> Path:
 
 def get_current_branch(repo_root: Path) -> str:
     return run_git(repo_root, "rev-parse", "--abbrev-ref", "HEAD").strip()
+
+
+def sanitize_branch_name(branch: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "__", branch)
+
+
+def get_primary_repo_root(repo_root: Path) -> Path:
+    common_dir = run_git(repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common_path = Path(common_dir).resolve()
+    if common_path.name == ".git":
+        return common_path.parent
+    return repo_root.resolve()
+
+
+def get_branch_review_root(repo_root: Path, branch: str) -> Path:
+    return get_primary_repo_root(repo_root) / ".review" / "branches" / sanitize_branch_name(branch)
 
 
 def get_base_ref(repo_root: Path) -> str:
@@ -166,8 +183,8 @@ def ignore_untracked_file(repo_root: Path, file_path: str, target: IgnoreTarget 
     _append_unique_line(path, file_path)
 
 
-def read_review_intent(repo_root: Path, file_path: str = ".review/intent.md") -> str | None:
-    path = _resolve_repo_file(repo_root, file_path)
+def read_review_intent(repo_root: Path, branch: str, file_path: str = ".review/intent.md") -> str | None:
+    path = _resolve_repo_or_review_file(repo_root, branch, file_path)
     if not path.exists() or not path.is_file():
         return None
     text = path.read_text(encoding="utf-8").strip()
@@ -190,14 +207,26 @@ def read_git_pending_message(repo_root: Path) -> str | None:
     return None
 
 
-def commit_from_review_intent(repo_root: Path, file_path: str = ".review/intent.md") -> str:
-    path = _resolve_repo_file(repo_root, file_path)
+def commit_from_review_intent(repo_root: Path, branch: str, file_path: str = ".review/intent.md") -> str:
+    path = _resolve_repo_or_review_file(repo_root, branch, file_path)
     if not path.exists() or not path.is_file():
         raise GitError(f"Intent file not found: {file_path}")
     text = path.read_text(encoding="utf-8").strip()
     if not text:
         raise GitError(f"Intent file is empty: {file_path}")
     return run_git(repo_root, "commit", "-F", str(path))
+
+
+def _resolve_repo_or_review_file(repo_root: Path, branch: str, file_path: str) -> Path:
+    if file_path == ".review" or file_path.startswith(".review/"):
+        review_root = get_branch_review_root(repo_root, branch).resolve()
+        rel = Path(file_path).parts[1:]
+        p = (review_root / Path(*rel)).resolve()
+        if p != review_root and review_root not in p.parents:
+            raise GitError(f"Path escapes branch review root: {file_path}")
+        return p
+
+    return _resolve_repo_file(repo_root, file_path)
 
 
 def _resolve_repo_file(repo_root: Path, file_path: str) -> Path:

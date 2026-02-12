@@ -4,7 +4,7 @@ import secrets
 from pathlib import Path
 from typing import Callable, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -51,9 +51,17 @@ class AppState:
         self.branch = get_current_branch(repo_root)
         self.base_ref = get_base_ref(repo_root)
         self.token = token
-        self.store = ThreadStore(repo_root)
-        self.pi_sessions = PiSessionStore(repo_root)
+        self.store = ThreadStore(repo_root, self.branch)
+        self.pi_sessions = PiSessionStore(repo_root, self.branch)
         self.on_exit = on_exit
+
+    def refresh_branch_if_needed(self) -> None:
+        branch = get_current_branch(self.repo_root)
+        if branch == self.branch:
+            return
+        self.branch = branch
+        self.store = ThreadStore(self.repo_root, self.branch)
+        self.pi_sessions = PiSessionStore(self.repo_root, self.branch)
 
 
 def create_app(
@@ -66,6 +74,11 @@ def create_app(
 
     app = FastAPI(title="git-review-web")
     app.state.app_state = state
+
+    @app.middleware("http")
+    async def refresh_branch_context(request: Request, call_next):
+        state.refresh_branch_if_needed()
+        return await call_next(request)
 
     static_dir = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
@@ -168,7 +181,7 @@ def create_app(
             hunk=hunk,
             comments=comments,
             user_prompt=req.prompt,
-            review_intent=read_review_intent(state.repo_root),
+            review_intent=read_review_intent(state.repo_root, state.branch),
             git_pending_message=read_git_pending_message(state.repo_root),
         )
 
@@ -224,9 +237,9 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"No pi {kind} artifact for thread")
 
         path = Path(target).resolve()
-        allowed_root = (state.repo_root / ".review" / "pi_sessions").resolve()
+        allowed_root = state.pi_sessions.root.resolve()
         if path != allowed_root and allowed_root not in path.parents:
-            raise HTTPException(status_code=400, detail="Artifact path is outside .review/pi_sessions")
+            raise HTTPException(status_code=400, detail="Artifact path is outside branch pi_sessions root")
         if not path.exists() or not path.is_file():
             raise HTTPException(status_code=404, detail=f"pi {kind} artifact file not found")
         media = "text/html" if kind == "html" else "application/json"
@@ -339,7 +352,7 @@ def create_app(
     @app.post("/api/commit/from-intent")
     def api_commit_from_intent(req: CommitFromIntentRequest, _: None = Depends(require_token)):
         try:
-            out = commit_from_review_intent(state.repo_root, req.intent_path)
+            out = commit_from_review_intent(state.repo_root, state.branch, req.intent_path)
         except GitError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         return {"ok": True, "output": out.strip(), "intent_path": req.intent_path}

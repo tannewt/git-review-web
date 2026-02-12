@@ -6,6 +6,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from .git_ops import get_branch_review_root
 from .models import Hunk, Scope
 from .store import ThreadStore
 
@@ -24,9 +25,11 @@ class PiPromptResult:
 
 
 class PiSessionStore:
-    def __init__(self, repo_root: Path):
+    def __init__(self, repo_root: Path, branch: str):
         self.repo_root = repo_root
-        self.root = repo_root / ".review" / "pi_sessions"
+        self.branch = branch
+        self.review_root = get_branch_review_root(repo_root, branch)
+        self.root = self.review_root / "pi_sessions"
         self.root.mkdir(parents=True, exist_ok=True)
 
     def session_file(self, scope: Scope, file_path: str, thread_id: str) -> Path:
